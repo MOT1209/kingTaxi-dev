@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import {
   TILE, LANE_OFFSET, DIRS, DIR_VEC, CITY_1, LANDMARK_MODELS, parseCity, isRoad, inBounds,
   tileCenter, roadMask, tileForMask, intersections, curbSpots, signalState, axisForDir, ringColor,
+  buildBoxes, segmentBoxEntry, cameraClearance,
 } from './taxiCity.js';
 import { updateWheels, WHEEL_RADIUS, DEFAULT_PAINT, mulberry32 } from './taxiLogic.js';
 import {
@@ -185,6 +186,28 @@ export function createTaxiScene({ canvas, models, lowPower, onHonk = null }) {
   }
 
   const SMALL_PROPS = new Set(['hydrant', 'trash_bin', 'mailbox', 'cone', 'bench']);
+  // Tall, thin props the chase camera can end up behind: hidden while they block the view of the taxi.
+  const OCCLUDER_PROPS = new Set(['street_lamp', 'tree', 'tree_round', 'bus_stop', 'taxi_stand']);
+  const occluders = []; // { minX, maxX, minZ, maxZ, hide(), show(), hidden }
+  const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  const _box = new THREE.Box3();
+  const _corner = new THREE.Vector3();
+
+  // Ground-plane AABB of a model's local bounds after a y-rotation, scale and translation.
+  function footprint(localBox, x, z, ry, sc) {
+    const c = Math.cos(ry), sn = Math.sin(ry);
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const lx of [localBox.min.x, localBox.max.x]) {
+      for (const lz of [localBox.min.z, localBox.max.z]) {
+        const wx = x + (lx * c + lz * sn) * sc;
+        const wz = z + (-lx * sn + lz * c) * sc;
+        if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
+        if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz;
+      }
+    }
+    return { minX, maxX, minZ, maxZ };
+  }
+
   function addInstanced(name, list) {
     const tpl = models[name];
     if (!tpl || !list.length) return;
@@ -193,8 +216,10 @@ export function createTaxiScene({ canvas, models, lowPower, onHonk = null }) {
     tpl.scene.traverse((o) => { if (o.isMesh) meshList.push(o); });
     const isRoadTile = name.startsWith('road_') || name === 'block_sidewalk';
     const noShadow = isRoadTile || SMALL_PROPS.has(name);
+    const instances = [];
     for (const mesh of meshList) {
       const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, list.length);
+      instances.push(inst);
       for (let i = 0; i < list.length; i++) {
         const it = list[i];
         _p.set(it.x, it.y, it.z);
@@ -209,6 +234,19 @@ export function createTaxiScene({ canvas, models, lowPower, onHonk = null }) {
       inst.frustumCulled = false;
       inst.name = `inst:${name}`;
       cityGroup.add(inst);
+    }
+    if (OCCLUDER_PROPS.has(name)) {
+      _box.setFromObject(tpl.scene);
+      for (let i = 0; i < list.length; i++) {
+        const it = list[i];
+        const saved = instances.map((inst) => { const m = new THREE.Matrix4(); inst.getMatrixAt(i, m); return m; });
+        occluders.push({
+          ...footprint(_box, it.x, it.z, it.ry || 0, it.s || 1),
+          hidden: false,
+          hide() { for (const inst of instances) { inst.setMatrixAt(i, _zero); inst.instanceMatrix.needsUpdate = true; } },
+          show() { instances.forEach((inst, k) => { inst.setMatrixAt(i, saved[k]); inst.instanceMatrix.needsUpdate = true; }); },
+        });
+      }
     }
   }
   for (const [name, list] of placements) addInstanced(name, list);
@@ -250,6 +288,13 @@ export function createTaxiScene({ canvas, models, lowPower, onHonk = null }) {
     root.rotation.y = ry;
     cityGroup.add(root);
     signalLights.push({ axis, mats, last: '' });
+    root.updateMatrixWorld(true);
+    _box.setFromObject(root);
+    occluders.push({
+      minX: _box.min.x, maxX: _box.max.x, minZ: _box.min.z, maxZ: _box.max.z, hidden: false,
+      hide() { root.visible = false; },
+      show() { root.visible = true; },
+    });
   }
 
   // 2 lights per junction: one faces northbound traffic (NS), the other faces westbound traffic (EW).
@@ -835,6 +880,7 @@ export function createTaxiScene({ canvas, models, lowPower, onHonk = null }) {
 
   function setMode(next) {
     mode = next === 'play' ? 'play' : 'showroom';
+    clearOcclusion();
     camSnapped = false;
     applyModeVisibility();
   }
@@ -843,6 +889,8 @@ export function createTaxiScene({ canvas, models, lowPower, onHonk = null }) {
     if (!['chase', 'top', 'hood'].includes(next)) return;
     camMode = next;
     camSnapped = false;
+    camPull = 1;
+    clearOcclusion();
   }
 
   function setRing(ring) {
@@ -908,8 +956,70 @@ export function createTaxiScene({ canvas, models, lowPower, onHonk = null }) {
     sun.target.updateMatrixWorld();
   }
 
+  // ------------------------------------------------------------------ camera occlusion
+  // Buildings: the chase camera is pulled in front of them (it never sits inside a block).
+  // Thin props (lamps, trees, traffic lights, stops) and traffic cars between the camera and the taxi are hidden.
+  // Visual building footprints reach ~5.35 m from the tile centre (awnings, balconies), wider than the
+  // 4.5 m collision boxes. The taxi centre never gets closer than 4.5 + CAR_RADIUS = 5.6 m, so it is
+  // always outside these boxes, even with the padding.
+  const SOLID_BOXES = buildBoxes(cells, 5.35).filter((b) => b.kind !== 'park');
+  const CAM_PAD = 0.2;      // keep the near plane off the wall
+  const CAM_MIN_BACK = 0.8; // never closer than this behind the taxi centre
+  const CAM_RISE = 4;       // extra height when fully pulled in
+  const PROP_PAD = 0.25;
+  let hiddenTraffic = [];
+
+  function clearOcclusion() {
+    for (const o of occluders) if (o.hidden) { o.show(); o.hidden = false; }
+    for (const t of hiddenTraffic) t.root.visible = true;
+    hiddenTraffic = [];
+  }
+
+  function resolveCameraOcclusion(car, desiredBack) {
+    const ax = car.x, az = car.z;
+    let bx = camera.position.x, bz = camera.position.z;
+    const len = Math.hypot(bx - ax, bz - az);
+    if (len < 1e-3) { clearOcclusion(); return 1; }
+    // 1) buildings: pull the camera in along the same line (snaps in at once, the lerp eases it back out)
+    const t = cameraClearance(ax, az, bx, bz, SOLID_BOXES, CAM_PAD);
+    let pull = 1;
+    if (t < 1) {
+      const back = Math.max(CAM_MIN_BACK, t * len);
+      bx = ax + ((bx - ax) / len) * back;
+      bz = az + ((bz - az) / len) * back;
+      camera.position.x = bx;
+      camera.position.z = bz;
+      // the closer it is pulled in, the higher it climbs, so it looks down over the taxi roof
+      pull = Math.min(1, back / Math.max(back, desiredBack || len));
+      camera.position.y = Math.max(camera.position.y, 3 + (1 - pull) * CAM_RISE);
+    }
+    // 2) thin props between the taxi and the camera (only change instance matrices when the state flips)
+    for (const o of occluders) {
+      const blocks = segmentBoxEntry(ax, az, bx, bz, o, PROP_PAD) != null;
+      if (blocks !== o.hidden) {
+        o.hidden = blocks;
+        if (blocks) o.hide(); else o.show();
+      }
+    }
+    // 3) traffic cars the camera is inside of, or that sit right on the sight line
+    for (const tr of hiddenTraffic) tr.root.visible = true;
+    hiddenTraffic = [];
+    const dx = bx - ax, dz = bz - az;
+    const l2 = dx * dx + dz * dz;
+    for (const tr of traffic) {
+      const u = Math.max(0, Math.min(1, ((tr.x - ax) * dx + (tr.z - az) * dz) / l2));
+      const px = ax + dx * u, pz = az + dz * u;
+      if (u > 0.15 && Math.hypot(tr.x - px, tr.z - pz) < tr.colliderR * 0.85) {
+        tr.root.visible = false;
+        hiddenTraffic.push(tr);
+      }
+    }
+    return pull; // 1 = full distance, smaller = pulled in towards the taxi
+  }
+
   // ------------------------------------------------------------------ play camera
   const _look = new THREE.Vector3();
+  let camPull = 1; // last chase-camera pull-in ratio (1 = free, smaller = pulled towards the taxi)
   function framePlayCamera(dt, car) {
     const h = car.heading;
     const sp = Math.abs(car.speed);
@@ -934,7 +1044,10 @@ export function createTaxiScene({ canvas, models, lowPower, onHonk = null }) {
       const up = 3 + sp * 0.04;
       _p.set(car.x - Math.sin(h) * back, up, car.z - Math.cos(h) * back);
       if (!camSnapped) camera.position.copy(_p); else camera.position.lerp(_p, 1 - Math.pow(0.001, dt));
-      _look.set(car.x + Math.sin(h) * 6, 1.2, car.z + Math.cos(h) * 6);
+      // when pulled in, aim closer to the taxi so it stays in frame under the higher camera
+      camPull = resolveCameraOcclusion(car, back);
+      const ahead = 6 * camPull;
+      _look.set(car.x + Math.sin(h) * ahead, 1.2, car.z + Math.cos(h) * ahead);
       camera.lookAt(_look);
       camera.fov = 60 + sp * 0.6;
     }
@@ -986,7 +1099,8 @@ export function createTaxiScene({ canvas, models, lowPower, onHonk = null }) {
     }
 
     // 3D destination arrow floating above the taxi
-    if (arrowCtx) {
+    // the arrow floats 3 m above the taxi: hide it while the camera is pulled in close above the roof
+    if (arrowCtx && (camMode !== 'chase' || camPull > 0.6)) {
       arrowRoot.visible = true;
       const bob = Math.sin(playTime * 3.4) * 0.13;
       arrowRoot.position.set(car.x, 3.15 + bob, car.z);

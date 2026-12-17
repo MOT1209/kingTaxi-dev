@@ -26,7 +26,7 @@ import {
   roadTiles, intersections, bfsTiles, findPath, pathPoints, pathLength, polylineLength,
   nextTurnInfo, navigationInfo, buildBoxes, resolveBuildings, circleHitsBoxes, advanceCar,
   curbSpots, choosePassenger, ringCategory, ringColor, signalState, axisForDir, axisForVelocity,
-  SIGNAL_CYCLE, SIGNAL_GREEN, SIGNAL_YELLOW,
+  SIGNAL_CYCLE, SIGNAL_GREEN, SIGNAL_YELLOW, segmentBoxEntry, cameraClearance,
 } from '../src/game/taxiCity.js';
 import {
   TOAST_TTL, SPAWN_DELAY, COLLISION_COOLDOWN, DEST_RING_COLOR,
@@ -2322,4 +2322,25 @@ test('new toast keys exist in every language', () => {
       assert.equal(typeof DICT[lang].taxi.toast[key], 'string', `${lang}: taxi.toast.${key}`);
     }
   }
+});
+
+test('camera occlusion: segment/box entry and clearance along the car->camera line', () => {
+  const box = { minX: 2, maxX: 4, minZ: -1, maxZ: 1 };
+  assert.ok(Math.abs(segmentBoxEntry(0, 0, 10, 0, box) - 0.2) < 1e-9, 'enters at x=2 of 10');
+  assert.equal(segmentBoxEntry(0, 0, 10, 0, box, 1), 0.1, 'padding grows the box');
+  assert.equal(segmentBoxEntry(0, 5, 10, 5, box), null, 'passes beside the box');
+  assert.equal(segmentBoxEntry(0, 0, 1, 0, box), null, 'stops before the box');
+  assert.equal(segmentBoxEntry(3, 0, 10, 0, box), 0, 'starts inside');
+  assert.equal(segmentBoxEntry(3, 3, 3, 3, box), null, 'degenerate segment outside');
+  assert.equal(cameraClearance(0, 0, 10, 0, []), 1);
+  const near = { minX: 1, maxX: 1.5, minZ: -1, maxZ: 1 };
+  assert.ok(Math.abs(cameraClearance(0, 0, 10, 0, [box, near]) - 0.1) < 1e-9, 'nearest box wins');
+  // A real chase-camera case: the taxi faces a city building; the camera behind it must not end inside a box.
+  const b = BOXES.find((x) => x.kind === 'building');
+  const cx = (b.minX + b.maxX) / 2;
+  const car = { x: cx, z: b.maxZ + 3 };
+  const cam = { x: cx, z: b.maxZ - 4 };
+  const t = cameraClearance(car.x, car.z, cam.x, cam.z, BOXES, 0.3);
+  const camZ = car.z + (cam.z - car.z) * t;
+  assert.ok(camZ >= b.maxZ + 0.3 - 1e-9, 'pulled camera stays outside the building');
 });

@@ -541,3 +541,34 @@ export function axisForDir(dir) {
 export function axisForVelocity(vx, vz) {
   return Math.abs(vx) > Math.abs(vz) ? 'EW' : 'NS';
 }
+
+// ---------------------------------------------------------------------------
+// Camera occlusion (pure 2D helpers on the ground plane, used by the chase camera)
+// ---------------------------------------------------------------------------
+// Where does the segment A->B first enter the axis-aligned box (grown by `pad`)?
+// Returns t in [0, 1] (0 when A is already inside), or null when the segment misses the box.
+export function segmentBoxEntry(ax, az, bx, bz, box, pad = 0) {
+  const minX = box.minX - pad, maxX = box.maxX + pad, minZ = box.minZ - pad, maxZ = box.maxZ + pad;
+  const dx = bx - ax, dz = bz - az;
+  let t0 = 0, t1 = 1;
+  const slab = (p, d, lo, hi) => {
+    if (Math.abs(d) < 1e-12) return p >= lo && p <= hi;
+    let a = (lo - p) / d, b = (hi - p) / d;
+    if (a > b) { const tmp = a; a = b; b = tmp; }
+    if (a > t0) t0 = a;
+    if (b < t1) t1 = b;
+    return t0 <= t1;
+  };
+  if (!slab(ax, dx, minX, maxX) || !slab(az, dz, minZ, maxZ)) return null;
+  return t0;
+}
+
+// Fraction (0..1) of the car->camera segment that is free before it enters the first box.
+export function cameraClearance(ax, az, bx, bz, boxes, pad = 0) {
+  let best = 1;
+  for (const b of boxes) {
+    const t = segmentBoxEntry(ax, az, bx, bz, b, pad);
+    if (t != null && t < best) best = t;
+  }
+  return best;
+}
