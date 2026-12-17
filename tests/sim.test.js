@@ -21,6 +21,7 @@ import {
 } from '../src/game/taxiLogic.js';
 import { CITY_LIST, cityEntry, loadCity, clearCityCache } from '../src/game/cityCatalog.js';
 import { createGame, startDay, stepPlaying, SCRAPE_SPEED } from '../src/game/taxiSession.js';
+import { buildCityMeshes } from '../src/game/cityMesh.js';
 import { bakeCity, largestScc, parseSpeed, onewayOf, buildingHeight, simplify } from '../tools/osm/bake-city.mjs';
 import { DICT, LANGS } from '../src/i18n/dict.js';
 
@@ -482,4 +483,61 @@ test('training destinations on plain streets carry a translated street name', ()
     if (p.destKind === 'street') street = p;
   }
   assert.ok(street && street.destStreetKey);
+});
+
+test('bakeCity brings petrol stations from just outside onto edge streets', () => {
+  const osm = syntheticOsm();
+  osm.elements = osm.elements.filter((e) => !(e.tags && e.tags.amenity === 'fuel'));
+  osm.elements.push({ type: 'node', id: 600, ...ll(420, -60), tags: { amenity: 'fuel', brand: 'JET' } });
+  osm.elements.push({ type: 'node', id: 601, ...ll(0, 5000), tags: { amenity: 'fuel', brand: 'Far' } });
+  osm.elements.push({ type: 'node', id: 602, ...ll(-400, 0), tags: { amenity: 'fuel', name: 'Wasserstofftankstelle' } });
+  const { out } = bakeCity(osm, { name: 'Synth', center: [LAT0, LON0], half: 300 }, 'synth');
+  const city = buildCity(decodeCityData(out));
+  assert.equal(city.fuel.length, 1, 'only the near petrol station, not the far one or the hydrogen depot');
+  assert.equal(city.fuel[0].name, 'JET');
+  assert.ok(city.fuel[0].x > 150, 'placed on the side the station really is');
+});
+
+test('baked Weimar: a connected old town with real streets, landmarks and fuel', () => {
+  const file = path.join(ROOT, 'public', 'cities', 'weimar.json');
+  const raw = fs.readFileSync(file, 'utf8');
+  assert.ok(raw.length < 2e6, `file size ${raw.length}`);
+  const json = JSON.parse(raw);
+  assert.match(json.attribution, /OpenStreetMap/);
+  const c = buildCity(decodeCityData(json), { kind: 'osm' });
+  assert.ok(c.edges.length > 200 && c.buildings.length > 1000);
+  assert.ok(c.fuel.length >= 1, 'somewhere to refuel');
+  assert.ok(c.signalNodes.length >= 5);
+  assert.ok(c.spots.length > 300);
+  assert.ok(c.spots.filter((s) => s.place).length > 20, 'named destinations');
+  assert.ok(!circleHitsWalls(c, c.start.x, c.start.z, CAR_RADIUS), 'start is clear');
+  const names = new Set(c.edges.map((e) => e.name));
+  for (const street of ['Goetheplatz', 'Marktstraße', 'Frauentorstraße']) assert.ok(names.has(street), street);
+  const places = new Set(c.places.map((p) => p.name));
+  for (const place of ['Goethe-Wohnhaus', 'Goethe-Schiller-Denkmal']) assert.ok(places.has(place), place);
+  for (let i = 0; i < 40; i++) {
+    const a = c.nodes[(i * 37) % c.nodes.length], b = c.nodes[(i * 91 + 5) % c.nodes.length];
+    assert.ok(findRoute(c, a, b), `route ${a.i} -> ${b.i}`);
+  }
+  for (const f of c.fuel) assert.ok(findRoute(c, c.start, f), 'fuel reachable');
+});
+
+test('city meshes: every flat surface (roads, sidewalks, markings, roofs) faces up so it is not culled', () => {
+  const { group, dispose } = buildCityMeshes(tiny(), { lowPower: true });
+  const names = new Set();
+  group.traverse((m) => {
+    if (!m.isMesh || !['areas', 'sidewalks', 'roads', 'markings', 'buildings'].includes(m.name)) return;
+    names.add(m.name);
+    const p = m.geometry.attributes.position.array;
+    for (let i = 0; i < p.length; i += 9) {
+      const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2];
+      const vx = p[i + 6] - p[i], vy = p[i + 7] - p[i + 1], vz = p[i + 8] - p[i + 2];
+      const ny = uz * vx - ux * vz;
+      const nx = uy * vz - uz * vy, nz = ux * vy - uy * vx;
+      const flat = Math.abs(ny) > 1e-6 && Math.abs(ny) >= Math.hypot(nx, nz);
+      if (flat) assert.ok(ny > 0, `${m.name} triangle ${i / 9} faces down`);
+    }
+  });
+  for (const n of ['sidewalks', 'roads', 'markings', 'buildings']) assert.ok(names.has(n), `mesh ${n}`);
+  dispose();
 });

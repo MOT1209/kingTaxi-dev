@@ -1,7 +1,7 @@
 // Turn a raw Overpass download (tools/osm/raw/<id>.json) into the compact game map public/cities/<id>.json.
 // Usage: node tools/osm/bake-city.mjs weimar
 // Map data © OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright).
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -17,6 +17,16 @@ const DEFAULT_SPEED = {
   motorway: 100, trunk: 70, primary: 50, secondary: 50, tertiary: 50,
   unclassified: 50, residential: 30, living_street: 7, service: 20,
 };
+
+const MIN_FUEL = 3;
+
+// Petrol/diesel stations only (not hydrogen depots for buses or private yards).
+export function isCarFuel(t) {
+  if (t.access === 'private' || t.access === 'no') return false;
+  if (/wasserstoff|hydrogen/i.test(`${t.name || ''} ${t.brand || ''}`)) return false;
+  if (t['fuel:hydrogen'] === 'yes' && t['fuel:diesel'] !== 'yes' && t['fuel:octane_95'] !== 'yes') return false;
+  return true;
+}
 
 export function baseClass(hw) {
   return hw.replace(/_link$/, '');
@@ -334,12 +344,45 @@ export function bakeCity(raw, cfg, id) {
     const t = e.tags || {};
     const c = centroid(e);
     if (!c || !inside(c, 10)) continue;
-    if (t.amenity === 'fuel') { fuel.push([Math.round(c.x * 10), Math.round(c.z * 10), nm(t.brand || t.name || '')]); continue; }
+    if (t.amenity === 'fuel') { if (isCarFuel(t)) fuel.push([Math.round(c.x * 10), Math.round(c.z * 10), nm(t.brand || t.name || '')]); continue; }
     if (!t.name || t.building && !t.tourism && !t.amenity && !t.historic && !t.railway && !t.shop) continue;
     const kind = t.tourism || t.amenity || t.historic || (t.railway ? 'station' : '') || t.shop || '';
     if (!kind || seenPlace.has(t.name)) continue;
     seenPlace.add(t.name);
     places.push([Math.round(c.x * 10), Math.round(c.z * 10), nm(t.name), kind]);
+  }
+
+  // Old towns often have no petrol station inside the map: bring the closest ones from just outside
+  // onto the nearest drivable street inside, in their real direction (cfg.fuelReach metres past the edge).
+  if (fuel.length < MIN_FUEL) {
+    const reach = cfg.fuelReach ?? 1500;
+    const roadPts = [];
+    for (const e of rawEdges) {
+      for (const p of [verts[e.a], ...e.mid, verts[e.b]]) if (inside(p, 30) && e.cls !== 'service') roadPts.push(p);
+    }
+    const outside = [];
+    const seen = new Set();
+    for (const e of els) {
+      const t = e.tags || {};
+      if (t.amenity !== 'fuel' || !isCarFuel(t) || seen.has(e.id)) continue;
+      seen.add(e.id);
+      const c = centroid(e) || (e.center ? proj(e.center.lat, e.center.lon) : null);
+      if (!c || inside(c, 10)) continue;
+      const gap = Math.hypot(Math.max(0, Math.abs(c.x) - half), Math.max(0, Math.abs(c.z) - half));
+      if (gap > reach) continue;
+      let best = null;
+      for (const p of roadPts) {
+        const d = Math.hypot(p.x - c.x, p.z - c.z);
+        if (!best || d < best.d) best = { p, d };
+      }
+      if (best) outside.push({ gap, p: best.p, name: t.brand || t.name || '' });
+    }
+    outside.sort((a, b) => a.gap - b.gap);
+    for (const o of outside) {
+      if (fuel.length >= MIN_FUEL) break;
+      if (fuel.some(([x, z]) => Math.hypot(x / 10 - o.p.x, z / 10 - o.p.z) < 250)) continue;
+      fuel.push([Math.round(o.p.x * 10), Math.round(o.p.z * 10), nm(o.name)]);
+    }
   }
 
   const out = {
@@ -498,6 +541,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     process.exit(1);
   }
   const raw = JSON.parse(readFileSync(join(here, 'raw', `${id}.json`), 'utf8'));
+  // optional wider fuel search (stations just outside the map), see README
+  const extra = join(here, 'raw', `${id}-fuel.json`);
+  if (existsSync(extra)) raw.elements.push(...JSON.parse(readFileSync(extra, 'utf8')).elements);
   const { out, stats } = bakeCity(raw, cfg, id);
   mkdirSync(join(root, 'public', 'cities'), { recursive: true });
   const text = JSON.stringify(out);

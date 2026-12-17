@@ -736,7 +736,7 @@ function chooseStart(city, hint) {
   const target = hint || { x: 0, z: 0 };
   let best = null;
   for (const e of city.edges) {
-    if (e.oneway || e.len < 30 || e.rank >= 8) continue;
+    if (e.oneway || e.len < 30 || e.rank >= 8 || e.speed < 30 || e.cls === 'living_street') continue;
     const p = edgePoint(e, e.len / 2);
     const d = Math.hypot(p.x - target.x, p.z - target.z) - e.rank * 4;
     if (!best || d < best.d) best = { e, p, d };

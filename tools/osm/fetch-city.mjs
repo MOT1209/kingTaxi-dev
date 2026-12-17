@@ -50,20 +50,32 @@ if (process.argv.includes('--print')) {
 }
 
 const endpoint = process.env.OVERPASS_URL || 'https://overpass-api.de/api/interpreter';
-const res = await fetch(endpoint, {
-  method: 'POST',
-  headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'king-taxi-map-baker/1.0' },
-  body: 'data=' + encodeURIComponent(query),
-});
-if (!res.ok) {
-  console.error(`overpass ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  process.exit(2);
+
+async function overpass(q) {
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'king-taxi-map-baker/1.0' },
+    body: 'data=' + encodeURIComponent(q),
+  });
+  if (!res.ok) {
+    console.error(`overpass ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    process.exit(2);
+  }
+  const text = await res.text();
+  if (!text.trimStart().startsWith('{')) {
+    console.error(`overpass returned no JSON: ${text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300)}`);
+    process.exit(3);
+  }
+  return text;
 }
-const text = await res.text();
-if (!text.trimStart().startsWith('{')) {
-  console.error(`overpass returned no JSON: ${text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300)}`);
-  process.exit(3);
-}
+
 mkdirSync(join(here, 'raw'), { recursive: true });
+const text = await overpass(query);
 writeFileSync(join(here, 'raw', `${id}.json`), text);
 console.log(`saved raw/${id}.json (${(text.length / 1e6).toFixed(2)} MB, bbox ${b})`);
+
+// Petrol stations a little outside the map: the bake tool moves the closest onto the map's edge streets.
+const wide = bbox({ ...city, half: city.half + (city.fuelReach ?? 1500) });
+const fuelText = await overpass(`[out:json][timeout:60];\nnwr["amenity"="fuel"](${wide});\nout center tags;`);
+writeFileSync(join(here, 'raw', `${id}-fuel.json`), fuelText);
+console.log(`saved raw/${id}-fuel.json`);

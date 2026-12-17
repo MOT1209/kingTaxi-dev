@@ -5,7 +5,7 @@ import { trainingCity, TRAINING_ID } from './gridCity.js';
 
 // status: 'ready' cities can be picked; 'soon' ones are shown but locked until their map is baked.
 export const CITY_LIST = [
-  { id: 'weimar', status: 'soon', file: 'cities/weimar.json' },
+  { id: 'weimar', status: 'ready', file: 'cities/weimar.json' },
   { id: TRAINING_ID, status: 'ready', file: null },
   { id: 'berlin', status: 'soon', file: 'cities/berlin.json' },
   { id: 'hamburg', status: 'soon', file: 'cities/hamburg.json' },

@@ -82,7 +82,8 @@ function ribbon(mb, pts, width, y, color) {
     left.push([p.x - rx, y, p.z - rz]);
     right.push([p.x + rx, y, p.z + rz]);
   }
-  for (let i = 0; i < pts.length - 1; i++) mb.quad(left[i], left[i + 1], right[i + 1], right[i], UP, color);
+  // counter-clockwise seen from above, so the faces point up (back faces are culled)
+  for (let i = 0; i < pts.length - 1; i++) mb.quad(left[i], right[i], right[i + 1], left[i + 1], UP, color);
 }
 
 function disc(mb, x, z, r, y, color, seg = 18) {
