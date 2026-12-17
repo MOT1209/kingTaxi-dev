@@ -12,6 +12,7 @@ export const CURB_OFFSET = 3.3;
 export const PICKUP_MIN_DIST = 40; // metres of road path between the player and the pickup
 export const DEST_MIN_DIST = 40;   // metres of road path between pickup and destination
 export const LANE_OFFSET = 1.75;
+export const TURN_COS = Math.cos(Math.PI / 6); // route bends sharper than 30° count as turns
 
 // R = road, B = building block, P = park, L1..L6 = landmarks (two adjacent tiles: "L" + digit)
 export const CITY_1 = [
@@ -252,12 +253,13 @@ export function nextTurnInfo(carPos, points) {
     return { target: { x: points[n - 1].x, z: points[n - 1].z }, dist: 0, index: n - 1 };
   }
   let turn = n - 1;
+  // A turn is a vertex where the route bends by more than ~30° (real streets curve gently between junctions).
   for (let j = best.seg + 1; j <= n - 2; j++) {
-    const inx = Math.sign(points[j].x - points[j - 1].x);
-    const inz = Math.sign(points[j].z - points[j - 1].z);
-    const outx = Math.sign(points[j + 1].x - points[j].x);
-    const outz = Math.sign(points[j + 1].z - points[j].z);
-    if (inx !== outx || inz !== outz) { turn = j; break; }
+    const inx = points[j].x - points[j - 1].x, inz = points[j].z - points[j - 1].z;
+    const outx = points[j + 1].x - points[j].x, outz = points[j + 1].z - points[j].z;
+    const li = Math.hypot(inx, inz), lo = Math.hypot(outx, outz);
+    if (li < 1e-6 || lo < 1e-6) continue;
+    if ((inx * outx + inz * outz) / (li * lo) < TURN_COS) { turn = j; break; }
   }
   const target = points[turn];
   let dist = 0;
