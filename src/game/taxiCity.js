@@ -12,6 +12,7 @@ export const CURB_OFFSET = 3.3;
 export const PICKUP_MIN_DIST = 40; // metres of road path between the player and the pickup
 export const DEST_MIN_DIST = 40;   // metres of road path between pickup and destination
 export const LANE_OFFSET = 1.75;
+export const TURN_COS = Math.cos(Math.PI / 6); // route bends sharper than 30° count as turns
 
 // R = road, B = building block, P = park, L1..L6 = landmarks (two adjacent tiles: "L" + digit)
 export const CITY_1 = [
@@ -249,15 +250,16 @@ export function nextTurnInfo(carPos, points) {
     if (d2 < best.d2 - 1e-9) best = { d2, seg: i, t };
   }
   if (best.seg === n - 2 && best.t >= 0.999) {
-    return { target: { x: points[n - 1].x, z: points[n - 1].z }, dist: 0, index: n - 1 };
+    return { target: { x: points[n - 1].x, z: points[n - 1].z }, dist: 0, index: n - 1, seg: n - 1 };
   }
   let turn = n - 1;
+  // A turn is a vertex where the route bends by more than ~30° (real streets curve gently between junctions).
   for (let j = best.seg + 1; j <= n - 2; j++) {
-    const inx = Math.sign(points[j].x - points[j - 1].x);
-    const inz = Math.sign(points[j].z - points[j - 1].z);
-    const outx = Math.sign(points[j + 1].x - points[j].x);
-    const outz = Math.sign(points[j + 1].z - points[j].z);
-    if (inx !== outx || inz !== outz) { turn = j; break; }
+    const inx = points[j].x - points[j - 1].x, inz = points[j].z - points[j - 1].z;
+    const outx = points[j + 1].x - points[j].x, outz = points[j + 1].z - points[j].z;
+    const li = Math.hypot(inx, inz), lo = Math.hypot(outx, outz);
+    if (li < 1e-6 || lo < 1e-6) continue;
+    if ((inx * outx + inz * outz) / (li * lo) < TURN_COS) { turn = j; break; }
   }
   const target = points[turn];
   let dist = 0;
@@ -267,7 +269,39 @@ export function nextTurnInfo(carPos, points) {
     cx = points[i + 1].x;
     cz = points[i + 1].z;
   }
-  return { target: { x: target.x, z: target.z }, dist, index: turn };
+  return { target: { x: target.x, z: target.z }, dist, index: turn, seg: best.seg };
+}
+
+// Polyline from the car along the route, keeping every bend (curves of a motorway included) and dropping
+// only waypoints that lie exactly on a straight line.
+function routeAhead(carPos, points, fromIdx) {
+  const out = [{ x: carPos.x, z: carPos.z }];
+  for (let j = fromIdx; j < points.length; j++) {
+    const p = points[j];
+    const prev = out[out.length - 1];
+    const next = points[j + 1];
+    if (next && j < points.length - 1) {
+      const ax = p.x - prev.x, az = p.z - prev.z, bx = next.x - p.x, bz = next.z - p.z;
+      const la = Math.hypot(ax, az), lb = Math.hypot(bx, bz);
+      if (la < 1e-9) continue;
+      if (lb > 1e-9 && Math.abs(ax * bz - az * bx) / (la * lb) < 1e-6 && ax * bx + az * bz > 0) continue; // collinear
+    }
+    out.push({ x: p.x, z: p.z });
+  }
+  return out;
+}
+
+// Point `dist` metres along a polyline (or its end).
+function pointAlong(line, dist) {
+  let left = dist;
+  for (let k = 1; k < line.length; k++) {
+    const a = line[k - 1], b = line[k];
+    const l = Math.hypot(b.x - a.x, b.z - a.z);
+    if (l >= left && l > 0) return { x: a.x + ((b.x - a.x) * left) / l, z: a.z + ((b.z - a.z) * left) / l };
+    left -= l;
+  }
+  const e = line[line.length - 1];
+  return { x: e.x, z: e.z };
 }
 
 // Full navigation state for the 3D arrow, HUD distance and minimap route.
@@ -277,10 +311,13 @@ export function navigationInfo(carPos, points) {
   if (!info) return null;
   const rest = points.slice(info.index);
   const total = info.dist + (rest.length > 1 ? polylineLength(rest) : 0);
+  const remaining = routeAhead(carPos, points, info.seg != null ? info.seg + 1 : info.index);
   return {
     ...info,
     total,
-    remaining: [{ x: carPos.x, z: carPos.z }, ...rest],
+    remaining,
+    // where the 3D arrow points: the next turn, or 50 m down the road while that turn is still far away
+    ahead: info.dist > 120 ? pointAlong(remaining, 50) : { x: info.target.x, z: info.target.z },
   };
 }
 
@@ -540,4 +577,35 @@ export function axisForDir(dir) {
 
 export function axisForVelocity(vx, vz) {
   return Math.abs(vx) > Math.abs(vz) ? 'EW' : 'NS';
+}
+
+// ---------------------------------------------------------------------------
+// Camera occlusion (pure 2D helpers on the ground plane, used by the chase camera)
+// ---------------------------------------------------------------------------
+// Where does the segment A->B first enter the axis-aligned box (grown by `pad`)?
+// Returns t in [0, 1] (0 when A is already inside), or null when the segment misses the box.
+export function segmentBoxEntry(ax, az, bx, bz, box, pad = 0) {
+  const minX = box.minX - pad, maxX = box.maxX + pad, minZ = box.minZ - pad, maxZ = box.maxZ + pad;
+  const dx = bx - ax, dz = bz - az;
+  let t0 = 0, t1 = 1;
+  const slab = (p, d, lo, hi) => {
+    if (Math.abs(d) < 1e-12) return p >= lo && p <= hi;
+    let a = (lo - p) / d, b = (hi - p) / d;
+    if (a > b) { const tmp = a; a = b; b = tmp; }
+    if (a > t0) t0 = a;
+    if (b < t1) t1 = b;
+    return t0 <= t1;
+  };
+  if (!slab(ax, dx, minX, maxX) || !slab(az, dz, minZ, maxZ)) return null;
+  return t0;
+}
+
+// Fraction (0..1) of the car->camera segment that is free before it enters the first box.
+export function cameraClearance(ax, az, bx, bz, boxes, pad = 0) {
+  let best = 1;
+  for (const b of boxes) {
+    const t = segmentBoxEntry(ax, az, bx, bz, b, pad);
+    if (t != null && t < best) best = t;
+  }
+  return best;
 }
