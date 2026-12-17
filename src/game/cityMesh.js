@@ -275,7 +275,7 @@ export function buildCityMeshes(city, opts = {}) {
     if (!props.has(name)) props.set(name, []);
     props.get(name).push({ x, y: WALK_Y, z, ry, s });
   };
-  const spacing = lowPower ? 34 : 24;
+  const spacing = lowPower ? 44 : 26;
   for (const e of city.edges) {
     if (e.cls === 'service') continue;
     const na = city.nodes[e.a], nb = city.nodes[e.b];
@@ -283,13 +283,14 @@ export function buildCityMeshes(city, opts = {}) {
     let k = 0;
     for (let s = s0 + spacing / 2; s < s1; s += spacing, k++) {
       const p = edgePoint(e, s);
-      for (const side of [1, -1]) {
+      // a one-way carriageway (half of a boulevard) only gets furniture on its outer, right-hand kerb
+      for (const side of e.oneway ? [1] : [1, -1]) {
         const off = e.width / 2 + 1.25;
         const x = p.x + p.rx * side * off, z = p.z + p.rz * side * off;
         if (insideBuilding(city, x, z)) continue;
         const yaw = Math.atan2(-p.rx * side, -p.rz * side);
         const r = hash(e.i * 131 + k * 7 + (side > 0 ? 1 : 0));
-        if ((k + (side > 0 ? 0 : 1)) % 2 === 0) put('street_lamp', x, z, yaw);
+        if ((k + (side > 0 || e.oneway ? 0 : 1)) % 2 === 0) put('street_lamp', x, z, yaw);
         else if (r < 0.55) put(r < 0.3 ? 'tree' : 'tree_round', x, z, r * 6.28, 0.8 + r * 0.4);
       }
     }

@@ -7,7 +7,7 @@ import { trainingCity, TRAINING_ID } from './gridCity.js';
 export const CITY_LIST = [
   { id: 'weimar', status: 'ready', file: 'cities/weimar.json' },
   { id: TRAINING_ID, status: 'ready', file: null },
-  { id: 'berlin', status: 'soon', file: 'cities/berlin.json' },
+  { id: 'berlin', status: 'ready', file: 'cities/berlin.json' },
   { id: 'hamburg', status: 'soon', file: 'cities/hamburg.json' },
   { id: 'muenchen', status: 'soon', file: 'cities/muenchen.json' },
   { id: 'koeln', status: 'soon', file: 'cities/koeln.json' },

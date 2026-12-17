@@ -165,7 +165,7 @@ const ar = {
     cities: {
       training: { name: 'ساحة التدريب', sub: 'مدينة صغيرة للتمرين' },
       weimar: { name: 'فايمار', sub: 'المدينة القديمة | تورينغن' },
-      berlin: { name: 'برلين', sub: 'ميتّه' },
+      berlin: { name: 'برلين', sub: 'ميتّه: من البوابة إلى ألكسندربلاتز' },
       hamburg: { name: 'هامبورغ', sub: 'ألتشتات وHafenCity' },
       muenchen: { name: 'ميونخ', sub: 'ألتشتات' },
       koeln: { name: 'كولونيا', sub: 'حول الكاتدرائية' },
@@ -490,7 +490,7 @@ const en = {
     cities: {
       training: { name: 'Training ground', sub: 'A small practice town' },
       weimar: { name: 'Weimar', sub: 'Old town · Thuringia' },
-      berlin: { name: 'Berlin', sub: 'Mitte' },
+      berlin: { name: 'Berlin', sub: 'Mitte: Brandenburg Gate to Alexanderplatz' },
       hamburg: { name: 'Hamburg', sub: 'Altstadt & HafenCity' },
       muenchen: { name: 'Munich', sub: 'Altstadt' },
       koeln: { name: 'Cologne', sub: 'Around the cathedral' },
@@ -815,7 +815,7 @@ const de = {
     cities: {
       training: { name: 'Übungsplatz', sub: 'Kleine Übungsstadt' },
       weimar: { name: 'Weimar', sub: 'Altstadt · Thüringen' },
-      berlin: { name: 'Berlin', sub: 'Mitte' },
+      berlin: { name: 'Berlin', sub: 'Mitte: vom Brandenburger Tor zum Alexanderplatz' },
       hamburg: { name: 'Hamburg', sub: 'Altstadt & HafenCity' },
       muenchen: { name: 'München', sub: 'Altstadt' },
       koeln: { name: 'Köln', sub: 'Rund um den Dom' },

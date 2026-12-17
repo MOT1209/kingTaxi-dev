@@ -49,7 +49,7 @@ blender -b --factory-startup --python tools/blender/render_taxi.py
 ## خرائط المدن الحقيقية (OpenStreetMap)
 
 الشوارع والمباني تُسحب مرة واحدة من OpenStreetMap وتُحفظ كملف مضغوط في `public/cities/<id>.json`، وتُحمَّل فقط عند اختيار المدينة.
-- مستطيلات المدن في `tools/osm/cities.json` (فايمار، برلين، هامبورغ، ميونخ، كولونيا، فرانكفورت).
+- مستطيلات المدن في `tools/osm/cities.json`. الجاهزة الآن: فايمار (المدينة القديمة) وبرلين ميتّه (من البوابة إلى ألكسندربلاتز). القادمة: هامبورغ، ميونخ، كولونيا، فرانكفورت.
 - المدينة تُفتح في اللعبة عندما تصبح `status: 'ready'` في `src/game/cityCatalog.js`.
 
 ```bash
