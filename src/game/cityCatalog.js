@@ -2,6 +2,7 @@
 // The grid training town is built in code; real cities are baked OpenStreetMap files in public/cities/.
 import { buildCity, decodeCityData } from './roadNet.js';
 import { trainingCity, TRAINING_ID } from './gridCity.js';
+import { isAutobahnId, linkById, buildAutobahn } from './autobahn.js';
 
 // status: 'ready' cities can be picked; 'soon' ones are shown but locked until their map is baked.
 export const CITY_LIST = [
@@ -14,6 +15,12 @@ export const CITY_LIST = [
   { id: 'frankfurt', status: 'soon', file: 'cities/frankfurt.json' },
 ];
 
+// Well-known places a long-distance passenger asks for (names as they appear in the baked OpenStreetMap data).
+export const CITY_LANDMARKS = {
+  weimar: ['Goethe-Wohnhaus', 'Goethe-Schiller-Denkmal', 'Schillers Wohnhaus', 'Goethe-Nationalmuseum'],
+  berlin: ['Brandenburger Tor', 'Berliner Dom', 'Rotes Rathaus', 'Berliner Fernsehturm', 'Friedrichstadt-Palast'],
+};
+
 const cache = new Map();
 
 export function cityEntry(id) {
@@ -23,6 +30,11 @@ export function cityEntry(id) {
 // Load (once) and build a city. `fetchImpl` and `base` are injectable for tests.
 export async function loadCity(id, { fetchImpl = typeof fetch === 'function' ? fetch : null, base = '/' } = {}) {
   if (id === TRAINING_ID) return trainingCity();
+  if (isAutobahnId(id)) {
+    const link = linkById(id);
+    if (!link) throw new Error(`unknown motorway ${id}`);
+    return buildAutobahn(link);
+  }
   if (cache.has(id)) return cache.get(id);
   const entry = cityEntry(id);
   if (!entry || !entry.file || !fetchImpl) throw new Error(`unknown city ${id}`);
